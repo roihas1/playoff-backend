@@ -49,7 +49,9 @@ import { UserSeriesPointsService } from 'src/user-series-points/user-series-poin
 import { DateTime } from 'luxon';
 import { MatchupCategory } from 'src/player-matchup-bet/matchup-category.enum';
 import { TeamService } from 'src/team/team.service';
-import { DataSource } from 'typeorm';
+import { Team } from 'src/team/team.entity';
+import { Tournament } from 'src/tournament/tournament.entity';
+import { DataSource, EntityManager } from 'typeorm';
 import { SeriesGameUpdate } from './series-game-update.entity';
 import { AppCacheService } from 'src/memory-cache/app-cache.service';
 import {
@@ -343,51 +345,158 @@ export class SeriesService {
   }
   async createSeries(createSeriesDto: CreateSeriesDto): Promise<Series> {
     try {
-      const [team1, team2] = await Promise.all([
-        this.teamService.findByNameOrAbbreviationOrThrow(createSeriesDto.team1),
-        this.teamService.findByNameOrAbbreviationOrThrow(createSeriesDto.team2),
-      ]);
-      if (team1.id === team2.id) {
-        throw new BadRequestException(
-          'team1Name and team2Name must refer to distinct teams.',
-        );
-      }
-      const payload: CreateSeriesData = {
-        team1Id: team1.id,
-        team2Id: team2.id,
-        seed1: createSeriesDto.seed1,
-        seed2: createSeriesDto.seed2,
-        round: createSeriesDto.round,
-        conference: createSeriesDto.conference,
-        dateOfStart: createSeriesDto.dateOfStart,
-        timeOfStart: createSeriesDto.timeOfStart,
-        ...(createSeriesDto.tournamentId && {
-          tournamentId: createSeriesDto.tournamentId,
-        }),
-      };
-      const newSeries = await this.seriesRepository.createSeries(payload);
-      await this.bestOf7BetService.createBestOf7Bet({
-        seriesId: newSeries.id,
-        fantasyPoints: 4,
+      const created = await this.createSeriesCore(createSeriesDto, {
+        skipSideEffects: false,
       });
-      await this.teamWinBetService.createTeamWinBet({
-        seriesId: newSeries.id,
-        fantasyPoints: 6,
-      });
-      const created = await this.seriesRepository.findOne({
-        where: { id: newSeries.id },
-        relations: ['team1Relation', 'team2Relation', 'tournament'],
-      });
-      await invalidateAfterSeriesMetadataChange(this.appCache);
-      await this.userMissingBetsService.afterBetWrite();
       return created;
     } catch (error) {
       if (error instanceof BadRequestException) {
         throw error;
       }
-      this.logger.error(`Failed to create new Series `);
+      this.logger.error(
+        `Failed to create new Series`,
+        error instanceof Error ? error.stack : String(error),
+      );
       throw new InternalServerErrorException(`Failed to create new Series`);
     }
+  }
+
+  /**
+   * Create a round of series in one DB transaction, reusing createSeries rules.
+   * Cache invalidation + missing-bets refresh run once at the end.
+   */
+  async createSeriesBulk(
+    createSeriesDtos: CreateSeriesDto[],
+  ): Promise<Series[]> {
+    this.logger.log(
+      `Bulk create series start count=${createSeriesDtos.length}`,
+    );
+    if (createSeriesDtos.length === 0) {
+      throw new BadRequestException('Provide at least one series to create.');
+    }
+
+    try {
+      const created = await this.dataSource.transaction(async (manager) => {
+        const results: Series[] = [];
+        for (const dto of createSeriesDtos) {
+          results.push(await this.createSeriesWithManager(manager, dto));
+        }
+        return results;
+      });
+
+      await invalidateAfterSeriesMetadataChange(this.appCache);
+      await this.userMissingBetsService.afterBetWrite();
+
+      this.logger.verbose(`Bulk create series done count=${created.length}`);
+      return created;
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
+      this.logger.error(
+        `Failed to bulk create series`,
+        error instanceof Error ? error.stack : String(error),
+      );
+      throw new InternalServerErrorException(`Failed to bulk create series`);
+    }
+  }
+
+  private async createSeriesCore(
+    createSeriesDto: CreateSeriesDto,
+    options: { skipSideEffects: boolean },
+  ): Promise<Series> {
+    const payload = await this.buildCreateSeriesPayload(createSeriesDto);
+    const newSeries = await this.seriesRepository.createSeries(payload);
+    await this.bestOf7BetService.createBestOf7Bet(
+      {
+        seriesId: newSeries.id,
+        fantasyPoints: 4,
+      },
+      { skipInvalidation: true },
+    );
+    await this.teamWinBetService.createTeamWinBet(
+      {
+        seriesId: newSeries.id,
+        fantasyPoints: 6,
+      },
+      { skipInvalidation: true },
+    );
+    const created = await this.seriesRepository.findOne({
+      where: { id: newSeries.id },
+      relations: ['team1Relation', 'team2Relation', 'tournament'],
+    });
+    if (!options.skipSideEffects) {
+      await invalidateAfterSeriesMetadataChange(this.appCache);
+      await this.userMissingBetsService.afterBetWrite();
+    }
+    return created;
+  }
+
+  private async createSeriesWithManager(
+    manager: EntityManager,
+    createSeriesDto: CreateSeriesDto,
+  ): Promise<Series> {
+    const payload = await this.buildCreateSeriesPayload(createSeriesDto);
+    const series = manager.create(Series, {
+      team1Relation: { id: payload.team1Id } as Team,
+      team2Relation: { id: payload.team2Id } as Team,
+      seed1: payload.seed1,
+      seed2: payload.seed2,
+      round: payload.round,
+      conference: payload.conference,
+      dateOfStart: payload.dateOfStart as unknown as Date,
+      timeOfStart: payload.timeOfStart,
+      ...(payload.tournamentId && {
+        tournament: { id: payload.tournamentId } as Tournament,
+      }),
+    });
+    const savedSeries = await manager.save(series);
+
+    await manager.save(
+      manager.create(BestOf7Bet, {
+        series: savedSeries,
+        fantasyPoints: 4,
+        seriesScore: [0, 0],
+      }),
+    );
+    await manager.save(
+      manager.create(TeamWinBet, {
+        seriesId: savedSeries.id as unknown as string,
+        fantasyPoints: 6,
+      }),
+    );
+
+    return manager.findOne(Series, {
+      where: { id: savedSeries.id },
+      relations: ['team1Relation', 'team2Relation', 'tournament'],
+    });
+  }
+
+  private async buildCreateSeriesPayload(
+    createSeriesDto: CreateSeriesDto,
+  ): Promise<CreateSeriesData> {
+    const [team1, team2] = await Promise.all([
+      this.teamService.findByNameOrAbbreviationOrThrow(createSeriesDto.team1),
+      this.teamService.findByNameOrAbbreviationOrThrow(createSeriesDto.team2),
+    ]);
+    if (team1.id === team2.id) {
+      throw new BadRequestException(
+        'team1Name and team2Name must refer to distinct teams.',
+      );
+    }
+    return {
+      team1Id: team1.id,
+      team2Id: team2.id,
+      seed1: createSeriesDto.seed1,
+      seed2: createSeriesDto.seed2,
+      round: createSeriesDto.round,
+      conference: createSeriesDto.conference,
+      dateOfStart: createSeriesDto.dateOfStart,
+      timeOfStart: createSeriesDto.timeOfStart,
+      ...(createSeriesDto.tournamentId && {
+        tournamentId: createSeriesDto.tournamentId,
+      }),
+    };
   }
 
   async updateSeriesFromLastNightWinners(payload: {
@@ -1556,9 +1665,9 @@ export class SeriesService {
       const bestOf7GuessIds = new Set(
         userWithGuesses.bestOf7Guesses.map((g) => g.betId),
       );
-      // const teamWinGuessIds = new Set(
-      //   userWithGuesses.teamWinGuesses.map((g) => g.betId),
-      // );
+      const teamWinGuessIds = new Set(
+        userWithGuesses.teamWinGuesses.map((g) => g.betId),
+      );
       const matchupGuessIds = new Set(
         userWithGuesses.playerMatchupGuesses.map((g) => g.betId),
       );
@@ -1566,9 +1675,9 @@ export class SeriesService {
         userWithGuesses.spontaneousGuesses.map((g) => g.betId),
       );
 
-      const [bestOf7, matchupBets, spontaneous] = await Promise.all([
+      const [bestOf7, teamWin, matchupBets, spontaneous] = await Promise.all([
         this.bestOf7BetService.getActiveBets(),
-        // this.teamWinBetService.getActiveBets(),
+        this.teamWinBetService.getActiveBets(),
         this.playerMatcupBetService.getActiveBets(),
         this.spontaneousBetService.getActiveBets(),
       ]);
@@ -1592,6 +1701,24 @@ export class SeriesService {
               spontaneousBets: [],
               tournament: series[bet.seriesId].tournament,
             };
+          } else {
+            result[bet.seriesId].gamesAndWinner = true;
+          }
+        }
+      }
+
+      for (const bet of teamWin) {
+        if (!teamWinGuessIds.has(bet.id)) {
+          if (!result[bet.seriesId]) {
+            result[bet.seriesId] = {
+              seriesName: `${series[bet.seriesId].team1Name} vs ${series[bet.seriesId].team2Name}`,
+              gamesAndWinner: true,
+              playerMatchup: [],
+              spontaneousBets: [],
+              tournament: series[bet.seriesId].tournament,
+            };
+          } else {
+            result[bet.seriesId].gamesAndWinner = true;
           }
         }
       }
@@ -1635,23 +1762,33 @@ export class SeriesService {
       throw new InternalServerErrorException('Failed to compute missing bets.');
     }
   }
+  /**
+   * Per-series pick status for home UI (only before tip-off):
+   * - complete: open picks exist and the user guessed all of them
+   * - missing: open picks exist and at least one is unguessed
+   * - no_bets: nothing open to pick, OR series already started
+   *   (started series never show "Missing picks" on home)
+   */
   async checkIfUserGuessedAll(
     user: User,
     tournamentId?: string,
     seriesIds?: string[],
-  ): Promise<{ [seriesId: string]: boolean }> {
+  ): Promise<{ [seriesId: string]: 'complete' | 'missing' | 'no_bets' }> {
     const key = this.appCache.buildUserKey(user.id, 'series/guessed-all', {
       tournamentId,
+      v: 3,
     });
     return this.appCache.wrap(key, async () => {
       try {
         const [
           bestOf7Guesses,
+          teamWinGuesses,
           matchupGuesses,
           spontaneousGuesses,
           scopedSeriesIds,
         ] = await Promise.all([
           this.bestOf7GuessService.getGuessesByUser(user.id),
+          this.teamWinGuessService.getGuessesByUser(user.id),
           this.playerMatchupGuessService.getGuessesByUser(user.id),
           this.spontaneousGuessService.getGuessesByUser(user.id),
           this.resolveSeriesIdsForGuessCheck(tournamentId, seriesIds),
@@ -1661,13 +1798,26 @@ export class SeriesService {
           return {};
         }
 
-        const [bestOf7, matchupBets, spontaneous] = await Promise.all([
-          this.bestOf7BetService.getBySeriesIds(scopedSeriesIds),
-          this.playerMatcupBetService.getBySeriesIds(scopedSeriesIds),
-          this.spontaneousBetService.getBySeriesIds(scopedSeriesIds),
+        const startedSeriesIds = await this.getStartedSeriesIdSet(
+          scopedSeriesIds,
+        );
+
+        // Only OPEN bets count (same idea as missing-bets / navbar).
+        const scopedSeriesIdSet = new Set(scopedSeriesIds);
+        const [
+          bestOf7Active,
+          teamWinActive,
+          matchupActive,
+          spontaneousActive,
+        ] = await Promise.all([
+          this.bestOf7BetService.getActiveBets(),
+          this.teamWinBetService.getActiveBets(),
+          this.playerMatcupBetService.getActiveBets(),
+          this.spontaneousBetService.getActiveBets(),
         ]);
 
         const bestOf7GuessIds = new Set(bestOf7Guesses.map((g) => g.betId));
+        const teamWinGuessIds = new Set(teamWinGuesses.map((g) => g.betId));
         const matchupGuessIds = new Set(matchupGuesses.map((g) => g.betId));
         const spontaneousGuessIds = new Set(
           spontaneousGuesses.map((g) => g.betId),
@@ -1676,62 +1826,106 @@ export class SeriesService {
         const betsBySeries: {
           [seriesId: string]: {
             bestOf7?: string;
-            // teamWin?: string;
+            teamWin?: string;
             matchup: string[];
             spontaneous: string[];
           };
         } = {};
-        const getSeriesId = (bet: { seriesId?: string; seriesid?: string }) =>
-          bet.seriesId ?? bet.seriesid ?? '';
+        const getSeriesId = (bet: {
+          seriesId?: string | { id?: string };
+          seriesid?: string;
+        }) => {
+          const raw = bet.seriesId ?? bet.seriesid;
+          if (!raw) return '';
+          if (typeof raw === 'string') return raw;
+          return raw.id ?? '';
+        };
 
-        // Organize bets per series
-        for (const bet of bestOf7) {
-          const seriesId = getSeriesId(bet);
-          if (!seriesId) continue;
-          if (!betsBySeries[seriesId])
+        const ensureSeries = (seriesId: string) => {
+          if (!betsBySeries[seriesId]) {
             betsBySeries[seriesId] = { matchup: [], spontaneous: [] };
+          }
+        };
+
+        for (const bet of bestOf7Active) {
+          const seriesId = getSeriesId(bet);
+          if (!seriesId || !scopedSeriesIdSet.has(seriesId)) continue;
+          if (startedSeriesIds.has(seriesId)) continue;
+          ensureSeries(seriesId);
           betsBySeries[seriesId].bestOf7 = bet.id;
         }
 
-        // for (const bet of teamWin) {
-        //   if (!betsBySeries[bet.seriesId])
-        //     betsBySeries[bet.seriesId] = { matchup: [], spontaneous: [] };
-        //   betsBySeries[bet.seriesId].teamWin = bet.id;
-        // }
-
-        for (const bet of matchupBets) {
+        for (const bet of teamWinActive) {
           const seriesId = getSeriesId(bet);
-          if (!seriesId) continue;
-          if (!betsBySeries[seriesId])
-            betsBySeries[seriesId] = { matchup: [], spontaneous: [] };
+          if (!seriesId || !scopedSeriesIdSet.has(seriesId)) continue;
+          if (startedSeriesIds.has(seriesId)) continue;
+          ensureSeries(seriesId);
+          betsBySeries[seriesId].teamWin = bet.id;
+        }
+
+        for (const bet of matchupActive) {
+          const seriesId = getSeriesId(bet);
+          if (!seriesId || !scopedSeriesIdSet.has(seriesId)) continue;
+          if (startedSeriesIds.has(seriesId)) continue;
+          ensureSeries(seriesId);
           betsBySeries[seriesId].matchup.push(bet.id);
         }
 
-        for (const bet of spontaneous) {
+        // Spontaneous bets after tip-off are tracked in the navbar missing-bets
+        // dialog, not as home "Missing picks" on a started series.
+        for (const bet of spontaneousActive) {
           const seriesId = getSeriesId(bet);
-          if (!seriesId) continue;
-          if (!betsBySeries[seriesId])
-            betsBySeries[seriesId] = { matchup: [], spontaneous: [] };
+          if (!seriesId || !scopedSeriesIdSet.has(seriesId)) continue;
+          if (startedSeriesIds.has(seriesId)) continue;
+          ensureSeries(seriesId);
           betsBySeries[seriesId].spontaneous.push(bet.id);
         }
 
-        // Check if all bets are guessed
-        const result: { [seriesId: string]: boolean } = {};
+        const result: {
+          [seriesId: string]: 'complete' | 'missing' | 'no_bets';
+        } = {};
 
-        for (const [seriesId, bets] of Object.entries(betsBySeries)) {
-          const guessedAllBestOf7 = bets.bestOf7
+        for (const seriesId of scopedSeriesIds) {
+          // After tip-off: never show Missing/Complete on home.
+          if (startedSeriesIds.has(seriesId)) {
+            result[seriesId] = 'no_bets';
+            continue;
+          }
+
+          const bets = betsBySeries[seriesId];
+          const hasOpenBets = Boolean(
+            bets &&
+              (bets.bestOf7 ||
+                bets.teamWin ||
+                bets.matchup.length > 0 ||
+                bets.spontaneous.length > 0),
+          );
+
+          if (!hasOpenBets) {
+            result[seriesId] = 'no_bets';
+            continue;
+          }
+
+          const guessedBestOf7 = bets.bestOf7
             ? bestOf7GuessIds.has(bets.bestOf7)
             : true;
-
-          const guessedAllMatchups = bets.matchup.every((id) =>
+          const guessedTeamWin = bets.teamWin
+            ? teamWinGuessIds.has(bets.teamWin)
+            : true;
+          const guessedMatchups = bets.matchup.every((id) =>
             matchupGuessIds.has(id),
           );
-          const guessedAllSpontaneous = bets.spontaneous.every((id) =>
+          const guessedSpontaneous = bets.spontaneous.every((id) =>
             spontaneousGuessIds.has(id),
           );
 
           result[seriesId] =
-            guessedAllBestOf7 && guessedAllMatchups && guessedAllSpontaneous;
+            guessedBestOf7 &&
+            guessedTeamWin &&
+            guessedMatchups &&
+            guessedSpontaneous
+              ? 'complete'
+              : 'missing';
         }
 
         return result;
@@ -1765,6 +1959,25 @@ export class SeriesService {
 
     const rows = await qb.getRawMany<{ id: string }>();
     return rows.map((row) => row.id).filter(Boolean);
+  }
+
+  /** Series whose tip-off is already in the past (Asia/Jerusalem wall time). */
+  private async getStartedSeriesIdSet(
+    seriesIds: string[],
+  ): Promise<Set<string>> {
+    if (seriesIds.length === 0) {
+      return new Set();
+    }
+    const rows = await this.seriesRepository
+      .createQueryBuilder('series')
+      .select('series.id', 'id')
+      .where('series.id IN (:...seriesIds)', { seriesIds })
+      .andWhere(
+        `(series."timeOfStart" IS NOT NULL AND (series."dateOfStart" + series."timeOfStart") AT TIME ZONE 'Asia/Jerusalem' <= :now)`,
+        { now: new Date() },
+      )
+      .getRawMany<{ id: string }>();
+    return new Set(rows.map((row) => row.id).filter(Boolean));
   }
 
   // async checkIfUserGuessedAll(user: User): Promise<{ [key: string]: boolean }> {

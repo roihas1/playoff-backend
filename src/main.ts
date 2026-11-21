@@ -10,7 +10,7 @@ import * as compression from 'compression';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const logger = app.get(AppLogger);
-  const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5174';
+  const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5173';
   app.enableCors({
     origin: allowedOrigin,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
