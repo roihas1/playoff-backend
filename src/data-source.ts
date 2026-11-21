@@ -31,6 +31,10 @@ import { BetStatUpdate } from './bet-stat-update/bet-stat-update.entity';
 import { BetStatUpdateLedger1744400000000 } from './migrations/1744400000000-bet-stat-update';
 import { SeriesGameUpdate } from './series/series-game-update.entity';
 import { SeriesGameUpdate1744500000000 } from './migrations/1744500000000-series-game-update';
+import { PushSubscription } from './push-notification/push-subscription.entity';
+import { PushNotificationEvent } from './push-notification/push-notification-event.entity';
+import { PushDelivery } from './push-notification/push-delivery.entity';
+import { PushNotifications1744600000000 } from './migrations/1744600000000-push-notifications';
 
 ConfigModule.forRoot({
   isGlobal: true,
@@ -69,6 +73,9 @@ export const AppDataSource = new DataSource({
     UserTournamentPoints,
     BetStatUpdate,
     SeriesGameUpdate,
+    PushSubscription,
+    PushNotificationEvent,
+    PushDelivery,
   ],
   migrations: [
     UserTournamentPointsAndPlayoffStageTournament1743787200000,
@@ -78,6 +85,7 @@ export const AppDataSource = new DataSource({
     LeagueMessageCursorIndex1744300000000,
     BetStatUpdateLedger1744400000000,
     SeriesGameUpdate1744500000000,
+    PushNotifications1744600000000,
   ],
   migrationsTableName: 'typeorm_migrations',
   synchronize: true,

@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
+import { json, urlencoded } from 'express';
 import { TransformInterceptor } from './transform.interceptor';
 import { UnauthorizedExceptionFilter } from './filters/unauthorizedException.Filter';
 import { AppLogger } from './logging/logger.service';
@@ -8,11 +9,20 @@ import * as crypto from 'crypto';
 import * as compression from 'compression';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // bodyParser false so we can raise the JSON limit for ESPN nightly payloads.
+  const app = await NestFactory.create(AppModule, { bodyParser: false });
   const logger = app.get(AppLogger);
-  const allowedOrigin = process.env.FRONTEND_URL || 'http://localhost:5174';
+  const allowedOrigins = [
+    ...new Set(
+      [
+        process.env.FRONTEND_URL,
+        'http://localhost:5173',
+        'http://localhost:5174',
+      ].filter(Boolean),
+    ),
+  ];
   app.enableCors({
-    origin: allowedOrigin,
+    origin: allowedOrigins,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });
@@ -20,6 +30,8 @@ async function bootstrap() {
   Object.defineProperty(global, 'crypto', {
     value: crypto,
   });
+  app.use(json({ limit: '5mb' }));
+  app.use(urlencoded({ extended: true, limit: '5mb' }));
   app.use(compression());
   app.useLogger(logger);
   app.useGlobalPipes(
