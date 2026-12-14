@@ -1798,23 +1798,18 @@ export class SeriesService {
           return {};
         }
 
-        const startedSeriesIds = await this.getStartedSeriesIdSet(
-          scopedSeriesIds,
-        );
+        const startedSeriesIds =
+          await this.getStartedSeriesIdSet(scopedSeriesIds);
 
         // Only OPEN bets count (same idea as missing-bets / navbar).
         const scopedSeriesIdSet = new Set(scopedSeriesIds);
-        const [
-          bestOf7Active,
-          teamWinActive,
-          matchupActive,
-          spontaneousActive,
-        ] = await Promise.all([
-          this.bestOf7BetService.getActiveBets(),
-          this.teamWinBetService.getActiveBets(),
-          this.playerMatcupBetService.getActiveBets(),
-          this.spontaneousBetService.getActiveBets(),
-        ]);
+        const [bestOf7Active, teamWinActive, matchupActive, spontaneousActive] =
+          await Promise.all([
+            this.bestOf7BetService.getActiveBets(),
+            this.teamWinBetService.getActiveBets(),
+            this.playerMatcupBetService.getActiveBets(),
+            this.spontaneousBetService.getActiveBets(),
+          ]);
 
         const bestOf7GuessIds = new Set(bestOf7Guesses.map((g) => g.betId));
         const teamWinGuessIds = new Set(teamWinGuesses.map((g) => g.betId));
