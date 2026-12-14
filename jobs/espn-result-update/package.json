@@ -1,0 +1,8 @@
+{
+  "name": "espn-result-update",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AWS Lambda: scrape ESPN NBA scoreboard/box scores into the old Python stats-service payload shape for nightly result updates.",
+  "main": "index.mjs"
+}

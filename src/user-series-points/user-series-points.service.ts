@@ -10,7 +10,6 @@ import { UserSeriesPoints } from './user-series-points.entity';
 import { SeriesService } from 'src/series/series.service';
 import { AuthService } from 'src/auth/auth.service';
 import { UserTournamentPointsService } from 'src/user-tournament-points/user-tournament-points.service';
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { AppCacheService } from 'src/memory-cache/app-cache.service';
 import {
   invalidateAfterGlobalPointsRecalc,
@@ -231,8 +230,6 @@ export class UserSeriesPointsService {
       this.logger.error(`Cron job failed: ${error.message}`, error.stack);
     }
   }
-  // @Cron(CronExpression.EVERY_DAY_AT_6PM)
-  // @Cron('7 15 * * *') // 7:15 UTC = 10:15 Israel time
   async handleDailyPointsUpdate() {
     this.logger.log('Starting daily user-series-points update...');
     try {

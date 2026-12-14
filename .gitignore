@@ -36,6 +36,5 @@ lerna-debug.log*
 # Environment files
 .env*
 !.env.example
-.env.*
 # Local docker-compose overrides
 docker-compose.override.yml

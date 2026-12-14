@@ -43,8 +43,10 @@ import { UserInitializationModule } from './user-initialization/user-initializat
 import { TournamentModule } from './tournament/tournament.module';
 import { TeamModule } from './team/team.module';
 import { CronModule } from './cron/cron.module';
+import { NightlyResultsModule } from './nightly-results/nightly-results.module';
 import { UserTournamentPointsModule } from './user-tournament-points/user-tournament-points.module';
 import { StatsModule } from './stats/stats.module';
+import { PushNotificationModule } from './push-notification/push-notification.module';
 import { CACHE_TTL_MS, MemoryCacheModule } from './memory-cache';
 import { AdminToolsModule } from './admin-tools/admin-tools.module';
 
@@ -66,6 +68,10 @@ import { NbaStatisticsService } from 'src/StatisticsApi/services/NbaStatisticsSe
           ? [`.env.stage.${process.env.STAGE}`]
           : undefined,
       validationSchema: configValidationSchema,
+      validationOptions: {
+        allowUnknown: true,
+        abortEarly: false,
+      },
     }),
     AuthModule,
     TypeOrmModule.forRootAsync({
@@ -102,9 +108,11 @@ import { NbaStatisticsService } from 'src/StatisticsApi/services/NbaStatisticsSe
     TournamentModule,
     TeamModule,
     CronModule,
+    NightlyResultsModule,
     UserTournamentPointsModule,
     StatsModule,
     AdminToolsModule,
+    PushNotificationModule,
   ],
   controllers: [AppController, NbaController],
   providers: [
