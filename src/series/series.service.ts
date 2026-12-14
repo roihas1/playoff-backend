@@ -913,6 +913,35 @@ export class SeriesService {
       player1: string;
       player2: string;
     }[];
+    /** Points the user has earned in this series so far; null if not calculated yet. */
+    seriesPoints: number | null;
+  }> {
+    // Points are read outside the guesses cache: they change on their own schedule
+    // and have their own cache in UserSeriesPointsService.
+    const [guesses, pointsRow] = await Promise.all([
+      this.getAllGuessesForUserCached(seriesId, userId, cacheScope),
+      this.userSeriesPointsService.findByUserAndSeries(userId, seriesId),
+    ]);
+    return { ...guesses, seriesPoints: pointsRow?.points ?? null };
+  }
+
+  private async getAllGuessesForUserCached(
+    seriesId: string,
+    userId: string,
+    cacheScope: 'series/all-guesses' | 'series/all-guesses-for-user',
+  ): Promise<{
+    bestOf7: BestOf7Guess | null;
+    teamWon: TeamWinGuess | null;
+    playerMatchups: {
+      guesses: PlayerMatchupGuess[];
+      player1: string;
+      player2: string;
+    }[];
+    spontaneousGuesses: {
+      guesses: SpontaneousGuess[];
+      player1: string;
+      player2: string;
+    }[];
   }> {
     const key = this.appCache.buildUserKey(userId, cacheScope, { seriesId });
     return this.appCache.wrap(key, async () => {
