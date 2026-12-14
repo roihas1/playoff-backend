@@ -294,13 +294,19 @@ export class StatsService {
         return [];
       }
 
-      const [teamWinRows, bestOf7Rows, playerRows, spontaneousRows] =
-        await Promise.all([
-          this.getTeamWinCountRows(tournamentId, leagueUserIds),
-          this.getBestOf7CountRows(tournamentId, leagueUserIds),
-          this.getPlayerMatchupCountRows(tournamentId, leagueUserIds),
-          this.getSpontaneousCountRows(tournamentId, leagueUserIds),
-        ]);
+      const [
+        teamWinRows,
+        bestOf7Rows,
+        bestOf7ByTeamRows,
+        playerRows,
+        spontaneousRows,
+      ] = await Promise.all([
+        this.getTeamWinCountRows(tournamentId, leagueUserIds),
+        this.getBestOf7CountRows(tournamentId, leagueUserIds),
+        this.getBestOf7ByTeamCountRows(tournamentId, leagueUserIds),
+        this.getPlayerMatchupCountRows(tournamentId, leagueUserIds),
+        this.getSpontaneousCountRows(tournamentId, leagueUserIds),
+      ]);
 
       const teamWinMap = new Map<string, { 1: number; 2: number }>();
       for (const row of teamWinRows) {
@@ -322,6 +328,30 @@ export class StatsService {
         }
         if (row.guess >= 4 && row.guess <= 7) {
           bestOf7Map.get(row.seriesId)![row.guess as 4 | 5 | 6 | 7] = row.votes;
+        }
+      }
+
+      type GamesCounts = { 4: number; 5: number; 6: number; 7: number };
+      const emptyGames = (): GamesCounts => ({ 4: 0, 5: 0, 6: 0, 7: 0 });
+      const bestOf7ByTeamMap = new Map<
+        string,
+        { 1: GamesCounts; 2: GamesCounts }
+      >();
+      for (const row of bestOf7ByTeamRows) {
+        if (!bestOf7ByTeamMap.has(row.seriesId)) {
+          bestOf7ByTeamMap.set(row.seriesId, {
+            1: emptyGames(),
+            2: emptyGames(),
+          });
+        }
+        if (
+          (row.team === 1 || row.team === 2) &&
+          row.guess >= 4 &&
+          row.guess <= 7
+        ) {
+          bestOf7ByTeamMap.get(row.seriesId)![row.team][
+            row.guess as 4 | 5 | 6 | 7
+          ] = row.votes;
         }
       }
 
@@ -470,6 +500,11 @@ export class StatsService {
               6: bestOf7Counts[6],
               7: bestOf7Counts[7],
               total: bestOf7Total,
+            },
+            // Best-of-7 picks keyed by the team the user picked to win (1/2).
+            bestOf7ByTeam: bestOf7ByTeamMap.get(seriesId) ?? {
+              1: emptyGames(),
+              2: emptyGames(),
             },
             playerMatchup: playerCountByBet,
             spontaneousMatchups: spontaneousCountByBet,
@@ -660,6 +695,52 @@ export class StatsService {
     }>();
     return rows.map((row) => ({
       seriesId: row.seriesId,
+      guess: Number(row.guess),
+      votes: Number(row.votes),
+    }));
+  }
+
+  /**
+   * Best-of-7 picks split by the team the same user picked in the series'
+   * team-win bet. Users without a team-win guess are not counted here.
+   */
+  private async getBestOf7ByTeamCountRows(
+    tournamentId: string,
+    leagueUserIds: string[] | null,
+  ): Promise<
+    { seriesId: string; team: number; guess: number; votes: number }[]
+  > {
+    const qb = this.bestOf7GuessRepo
+      .createQueryBuilder('g')
+      .innerJoin('g.bet', 'bet')
+      .innerJoin('bet.series', 'series')
+      .innerJoin('series.teamWinBetId', 'twb')
+      .innerJoin(
+        TeamWinGuess,
+        'tw',
+        'tw.betId = twb.id AND tw.createdById = g.createdById',
+      )
+      .select('series.id', 'seriesId')
+      .addSelect('tw.guess', 'team')
+      .addSelect('g.guess', 'guess')
+      .addSelect('COUNT(*)::int', 'votes')
+      .where('series.tournamentId = :tournamentId', { tournamentId })
+      .andWhere('g.guess IN (:...guesses)', { guesses: [4, 5, 6, 7] })
+      .andWhere('tw.guess IN (:...teams)', { teams: [1, 2] })
+      .groupBy('series.id')
+      .addGroupBy('tw.guess')
+      .addGroupBy('g.guess');
+
+    this.applyLeagueFilter(qb, leagueUserIds);
+    const rows = await qb.getRawMany<{
+      seriesId: string;
+      team: string;
+      guess: string;
+      votes: string;
+    }>();
+    return rows.map((row) => ({
+      seriesId: row.seriesId,
+      team: Number(row.team),
       guess: Number(row.guess),
       votes: Number(row.votes),
     }));

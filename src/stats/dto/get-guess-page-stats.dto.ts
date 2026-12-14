@@ -47,6 +47,11 @@ export type GuessPageSeriesItem = {
   counts: {
     teamWin: GuessPageSeriesBetSideCounts;
     bestOf7: GuessPageSeriesBestOf7Counts;
+    /** Best-of-7 picks keyed by the team the user picked to win (1 or 2). */
+    bestOf7ByTeam: {
+      1: GuessPageSeriesBestOf7Percentages;
+      2: GuessPageSeriesBestOf7Percentages;
+    };
     playerMatchup: Record<string, GuessPageSeriesBetSideCounts>;
     spontaneousMatchups: Record<string, GuessPageSeriesBetSideCounts>;
   };
