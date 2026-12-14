@@ -21,6 +21,8 @@ export class CreateSeriesDto {
   @Max(8)
   seed1: number;
   @IsNumber()
+  @Min(1)
+  @Max(8)
   seed2: number;
 
   @IsEnum(Round)

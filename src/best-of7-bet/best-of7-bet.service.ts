@@ -38,6 +38,7 @@ export class BestOf7BetService {
 
   async createBestOf7Bet(
     createBestOf7BetDto: CreateBestOf7BetDto,
+    options?: { skipInvalidation?: boolean },
   ): Promise<BestOf7Bet> {
     this.logger.verbose(`Trying to create bestOf7Bet.`);
     const series = await this.seriesService.getSeriesByID(
@@ -47,7 +48,9 @@ export class BestOf7BetService {
       series,
       createBestOf7BetDto.fantasyPoints,
     );
-    await invalidateAfterSeriesMetadataChange(this.appCache);
+    if (!options?.skipInvalidation) {
+      await invalidateAfterSeriesMetadataChange(this.appCache);
+    }
     return bet;
   }
   async getAllBets(): Promise<

@@ -33,11 +33,14 @@ export class TeamWinBetService {
 
   async createTeamWinBet(
     createTeamWinBetDto: CreateTeamWinBetDto,
+    options?: { skipInvalidation?: boolean },
   ): Promise<TeamWinBet> {
     this.logger.verbose(`Trying to create TeamWinBet.`);
     const bet =
       await this.teamWinBetRepository.createTeamWinBet(createTeamWinBetDto);
-    await invalidateAfterSeriesMetadataChange(this.appCache);
+    if (!options?.skipInvalidation) {
+      await invalidateAfterSeriesMetadataChange(this.appCache);
+    }
     return bet;
   }
   async getAllWithResults(): Promise<
@@ -121,20 +124,30 @@ export class TeamWinBetService {
     );
     return points;
   }
-  async getActiveBets(): Promise<any[]> {
-    const bets = await this.teamWinBetRepository
+  async getActiveBets(): Promise<
+    {
+      id: string;
+      fantasyPoints: number;
+      result: number;
+      seriesId: string;
+    }[]
+  > {
+    const raw = await this.teamWinBetRepository
       .createQueryBuilder('bet')
-      .leftJoin('bet.series', 'series')
-      .addSelect(['series.id'])
-      .where('series.dateOfStart > :now', { now: new Date() })
-      .getMany();
+      .innerJoin('bet.seriesId', 'series')
+      .where(
+        `(series."timeOfStart" IS NULL OR (series."dateOfStart" + series."timeOfStart") AT TIME ZONE 'Asia/Jerusalem' > :now)`,
+        { now: new Date() },
+      )
+      .select([
+        'bet.id AS id',
+        'bet.fantasyPoints AS fantasyPoints',
+        'bet.result AS result',
+        'series.id AS "seriesId"',
+      ])
+      .getRawMany();
 
-    return bets.map((bet) => ({
-      id: bet.id,
-      fantasyPoints: bet.fantasyPoints,
-      result: bet.result,
-      seriesId: bet.seriesId,
-    }));
+    return raw;
   }
   async getTeamWinBetByIdLight(
     id: string,

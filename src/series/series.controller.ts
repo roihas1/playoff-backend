@@ -262,7 +262,7 @@ export class SeriesController {
   async checkIfUserGuessedAll(
     @GetUser() user: User,
     @Query('tournamentId') tournamentId?: string,
-  ): Promise<{ [key: string]: boolean }> {
+  ): Promise<{ [key: string]: 'complete' | 'missing' | 'no_bets' }> {
     this.logger.verbose(
       `User with username: "${user.username}" is attempting to check if he guessed all bets.`,
     );

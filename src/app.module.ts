@@ -46,6 +46,7 @@ import { CronModule } from './cron/cron.module';
 import { UserTournamentPointsModule } from './user-tournament-points/user-tournament-points.module';
 import { StatsModule } from './stats/stats.module';
 import { CACHE_TTL_MS, MemoryCacheModule } from './memory-cache';
+import { AdminToolsModule } from './admin-tools/admin-tools.module';
 
 import { NbaController } from 'src/StatisticsApi/controllers/NbaController';
 import { NbaStatisticsService } from 'src/StatisticsApi/services/NbaStatisticsService';
@@ -103,6 +104,7 @@ import { NbaStatisticsService } from 'src/StatisticsApi/services/NbaStatisticsSe
     CronModule,
     UserTournamentPointsModule,
     StatsModule,
+    AdminToolsModule,
   ],
   controllers: [AppController, NbaController],
   providers: [
